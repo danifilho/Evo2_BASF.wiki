@@ -12,13 +12,17 @@ This document describes how to pull the Evo2 Singularity image, set up HuggingFa
 - GPU drivers available in my case, running it on dev-amd24-h200 at HPCC (`--nv` flag)
 
 ---
+### 1. Clonning the Evo2 repo
 
-### 1. Pull the Evo2 Singularity Image
+```bash
+git clone --recurse-submodules https://github.com/ArcInstitute/evo2.git && cd evo2/
+``` 
+
+### 2. Pulling the Evo2 Singularity Image
 
 In my project directory (where i’ll keep `evo2_latest.sif`):
 
 ```bash
-cd evo2/
 singularity pull docker://tezavortix/evo2
 ``` 
 > Running this in my project directory to download `evo2_latest.sif`.
