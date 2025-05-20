@@ -1,3 +1,4 @@
 Welcome to the Evo2_BASF wiki!
 
-- [Conda environment setup](https://github.com/danifilho/Evo2_BASF/wiki/Conda-environment)
+- [Conda environment setup (not working anymore)](https://github.com/danifilho/Evo2_BASF/wiki/Conda-environment)
+- [Evo2 docker image step-by-step at HPCC](https://github.com/danifilho/Evo2_BASF/wiki/Evo2-docker-image-step%E2%80%90by%E2%80%90step)
