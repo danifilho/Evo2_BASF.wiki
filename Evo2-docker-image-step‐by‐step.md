@@ -51,4 +51,6 @@ singularity exec --nv \
   evo2_latest.sif \
   python3 ./test/test_evo2.py --model_name evo2_7b
 ```
-> I'm using `--nv` for GPU support and mount my local HF cache so the container can authenticate properly.  
+> I'm using `--nv` for GPU support and mount my local HF cache so the container can authenticate properly. 
+
+<img width="1512" alt="evo2_test_20_05_25" src="https://github.com/user-attachments/assets/ef126dd7-c7fa-4e41-9ad1-331e9e6fc59f" />
