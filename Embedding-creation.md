@@ -37,3 +37,9 @@ torch.save(
 )
 print("Saved tensor →", out_dir / (fa_path.stem + ".pt"))
 ```
+
+oh and to run i did with
+```bash
+singularity exec --nv   -B "$PWD/huggingface:/root/.cache/huggingface"   -B "$PWD/windows_full:/workspace/windows_full"   -B "$PWD/embeddings_full:/workspace/embeddings_full"   -B "$PWD/embed_windows_full.py:/workspace/embed_windows_full.py"   evo2_latest.sif   python3 /workspace/embed_windows_full.py
+```
+> directly in the node, i was trying with the slurm_script but it needs a little bit more of understanding (nick told me about salloc to run interactively, i'll study it later) 
