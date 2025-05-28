@@ -60,6 +60,9 @@ echo "DONE – FASTA windows in $OUTDIR/"
 
 This is the script to create the embeddings
 
+also i am logging on h200 with salloc 
+>salloc --gpus=h200:1 --cpus-per-gpu=16 --mem=64G --time=2:00:00
+
 ```python
 #!/usr/bin/env python3
 """
