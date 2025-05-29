@@ -6,39 +6,35 @@ samtools faidx GCF_000001735.4_TAIR10.1_genomic.fna NC_003075.7   > chr4_TAIR10.
 module load  BEDTools/2.31.0-GCC-12.3.0
 generate_windows_chr4.sh  8192 (in this case)
 
-```python
+```bash
 #!/usr/bin/env bash
 # generate_windows_chr4.sh  <window_size_bp>
 # Creates: windows_<SIZE>/NC_003075.7_<start>_<end>.fa  (one file per window)
 
 set -euo pipefail
 
-################################################################################
-# CONFIGURE THESE TWO PATHS ONCE
-################################################################################
-CHR4_FASTA="/mnt/gs21/scratch/dasilvaf/evo2_arabidopsis/chr4_TAIR10.fna"   # NC_003075.7
+# 1) Configuring the paths
+CHR4_FASTA="/mnt/gs21/scratch/dasilvaf/evo2_arabidopsis/GCF_000001735.4_TAIR10.1_genomic.fna"   # I did created this testing with just the Chr4
 BEDTOOLS=$(command -v bedtools)
 
-################################################################################
-# ARG PARSING
-################################################################################
+
+# 2) Arg parsing
 [[ $# -ne 1 ]] && { echo "Usage: $0 <window_size_bp>"; exit 1; }
 WIN=$1
-OUTDIR="windows_${WIN}"
+OUTDIR="windows_${WIN}_full"
 BEDFILE="${OUTDIR}/chr4_${WIN}.bed"
 
 mkdir -p "$OUTDIR"
 
-################################################################################
-# 1) Build BED of contiguous windows across chr4
-################################################################################
-echo "Creating BED for ${WIN}-bp windows …"
-$BEDTOOLS makewindows -g /mnt/gs21/scratch/dasilvaf/evo2_arabidopsis/GCF_000001735.4_TAIR10.1_genomic.fna.fai -w "$WIN" -s "$WIN" \
-    | awk -v OFS="\t" '{print $1,$2,$3, "NC_003075.7_"$2"_"$3}' > "$BEDFILE"
+# 3) Building BED of contiguous windows
 
-################################################################################
-# 2) Extract multi-FASTA, then split into individual files
-################################################################################
+$BEDTOOLS makewindows -g "$CHR4_FASTA.fai" -w "$WIN" -s "$WIN" \
+  | awk -v OFS="\t" '{print $1,$2,$3, $1"_"$2"_"$3}' > "$BEDFILE"
+
+echo "Creating BED for ${WIN}-bp windows …"
+
+# 4) Extracting multi-FASTA, then splitting into individual files
+
 echo "Extracting FASTA …"
 MULTIFASTA="${OUTDIR}/chr4_${WIN}.fa"
 $BEDTOOLS getfasta -fi "$CHR4_FASTA" -bed "$BEDFILE" -name -fo "$MULTIFASTA"
@@ -46,7 +42,7 @@ $BEDTOOLS getfasta -fi "$CHR4_FASTA" -bed "$BEDFILE" -name -fo "$MULTIFASTA"
 echo "Splitting multi-FASTA into individual files …"
 awk -v outdir="$OUTDIR" '
     /^>/ {
-	split($0, a, "::")                # a[1] = ">NC_003075.7_0_8192"
+        split($0, a, "::")                # a[1] = ">NC_003075.7_0_8192"
         fname = substr(a[1], 2) ".fa"     # drop leading ">"
         f = outdir "/" fname
         next
@@ -66,60 +62,111 @@ also i am logging on h200 with salloc
 ```python
 #!/usr/bin/env python3
 """
-embed_evo2.py  – Evo2 embedding for one FASTA window
+embed_evo2_dir.py – create Evo2 embeddings for *all* FASTA windows in a folder
 """
-import argparse, pathlib, sys, time
+
+import argparse
+import pathlib
+import sys
+import time
 import torch
 from evo2 import Evo2
+from tqdm import tqdm   # tiny progress bar; pip install tqdm if needed
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser()
-    p.add_argument("--fasta",  required=True, help="single-window FASTA")
-    p.add_argument("--outdir", required=True, help="directory for .pt tensor")
+    p = argparse.ArgumentParser(
+        description="Embed every FASTA window in a directory with Evo2."
+    )
+    p.add_argument(
+        "--indir",
+        required=True,
+        type=pathlib.Path,
+        help="Directory containing *.fa / *.fasta windows.",
+    )
+    p.add_argument(
+        "--outdir",
+        default=pathlib.Path("embeddings_full"),
+        type=pathlib.Path,
+        help="Where .pt tensors will be written (created if missing).",
+    )
+    p.add_argument(
+        "--layer",
+        default="blocks.28.mlp.l3",
+        help="Evo2 layer name for embeddings (paper notes blocks.27.mlp.l3).",
+    )
+    p.add_argument(
+        "--model",
+        default="evo2_7b",
+        help="Which Evo2 checkpoint to load (evo2_7b, evo2_15b-fp16, …).",
+    )
+    p.add_argument(
+        "--recursive",
+        action="store_true",
+        help="Recurse into sub-directories of --indir.",
+    )
     return p.parse_args()
+
+
+def get_fasta_paths(indir: pathlib.Path, recursive: bool) -> list[pathlib.Path]:
+    pattern = "**/*.fa*" if recursive else "*.fa*"
+    return sorted(indir.glob(pattern))
+
+
+def load_sequence(path: pathlib.Path) -> str:
+    # FASTA windows are one-liner after the header, so grab the 2nd line only
+    return path.read_text().splitlines()[0].strip().upper()
+
 
 def main() -> None:
     args = parse_args()
+
+    # 1. Model
     t0 = time.time()
+    evo2_model = Evo2(args.model)
+    tok = evo2_model.tokenizer
 
-    # 1. Model (no dtype argument – older Evo2 builds)
-    evo2_model = Evo2('evo2_7b')
+    # 2. File list
+    fasta_paths = get_fasta_paths(args.indir, args.recursive)
+    if not fasta_paths:
+        sys.exit(f"No FASTA files found in {args.indir}")
 
-    # 2. Read sequence
-    sequence = "".join(pathlib.Path(args.fasta).read_text().splitlines()[1:]).upper()
+    args.outdir.mkdir(exist_ok=True, parents=True)
 
-    # 3. Tokenise
-    input_ids = torch.tensor(
-        evo2_model.tokenizer.tokenize(sequence),
-        dtype=torch.int,
-    ).unsqueeze(0).to('cuda:0')
+    # 3. Iterate
+    for fa_path in tqdm(fasta_paths, desc="Embeddings", unit="file"):
+        out_file = args.outdir / (fa_path.stem + ".pt")
+        if out_file.exists():
+            # Optional: skip to avoid recomputing
+            tqdm.write(f"→ {out_file.name} already exists; skipping.")
+            continue
 
-    layer_name = 'blocks.28.mlp.l3'
-    #ids = torch.tensor(tok.tokenize(seq), dtype=torch.int)[None]
-        #if torch.cuda.is_available():
-            #ids = ids.cuda(); model = model.cuda()
+        sequence = load_sequence(fa_path)
+        input_ids = torch.tensor(tok.tokenize(sequence), dtype=torch.int)[None]
+        if torch.cuda.is_available():
+            input_ids = input_ids.cuda()
 
-    # 4. Forward
-    #with torch.inference_mode():
-    outputs, embeddings = evo2_model(input_ids, return_embeddings=True, layer_names=[layer_name])
+        with torch.inference_mode():
+            _, embeddings = evo2_model(
+                input_ids, return_embeddings=True, layer_names=[args.layer]
+            )
 
-    # ── 5. save tensor ───────────────────────────────────────────────────────
-    outdir = pathlib.Path(args.outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    outfile = outdir / (pathlib.Path(args.fasta).stem + ".pt")
-    torch.save(embeds[args.layer].squeeze(0).cpu(), outfile)
+        torch.save(embeddings[args.layer].squeeze(0).cpu(), out_file)
+        tqdm.write(f"✓ saved {out_file.name}")
 
-    # ── 6. log ───────────────────────────────────────────────────────────────
-    elapsed = time.time() - t0
-    sys.stderr.write(f"[embed_evo2] {outfile.name}  ({len(sequence):,} bp)  {elapsed:,.2f}s\n")
+    print(
+        f"\nDone – processed {len(fasta_paths)} files in {time.time() - t0:.1f}s, "
+        f"wrote tensors to {args.outdir.resolve()}"
+    )
 
 
 if __name__ == "__main__":
     main()
 ```
 
-and this is the slurm script
+and this is the slurm script (Actually this is not working. I am just logging into the node with salloc and running the command directly)
+>singularity exec --nv --writable-tmpfs   --pwd /workspace   -B "$PWD/huggingface:/root/.cache/huggingface"   -B "$PWD/windows_8192_full:/workspace/windows_8192_full"   -B "$PWD/embeddings_8192_full:/workspace/embeddings_8192_full"   -B "$PWD/embed_evo2.py:/workspace/embed_evo2.py"   "$PWD/evo2_latest.sif"   python3 /workspace/embed_evo2.py         --indir  /workspace/windows_8192_full         --outdir /workspace/embeddings_8192_full
+
 ```bash
 #!/bin/bash --login
 #SBATCH --job-name=iwgc_one
@@ -130,8 +177,6 @@ and this is the slurm script
 #SBATCH --time=1:00:00
 #SBATCH -o "/mnt/gs21/scratch/dasilvaf/evo2/logs/stdout.%x.%j"
 #SBATCH -e "/mnt/gs21/scratch/dasilvaf/evo2/logs/stderr.%x.%j"
-
-#module load singularity   # if not already in environment
 
 FASTA=NC_003075.7_0_8192.fa              # pick any one file
 WINDIR=$PWD/windows_8192
