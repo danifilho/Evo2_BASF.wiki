@@ -13,28 +13,33 @@ generate_windows_chr4.sh  8192 (in this case)
 
 set -euo pipefail
 
-# 1) Configuring the paths
-CHR4_FASTA="/mnt/gs21/scratch/dasilvaf/evo2_arabidopsis/GCF_000001735.4_TAIR10.1_genomic.fna"   # I did created this testing with just the Chr4
+
+# 1) Setting paths
+
+CHR4_FASTA="/mnt/gs21/scratch/dasilvaf/evo2_arabidopsis/GCF_000001735.4_TAIR10.1_genomic.fna"   # NC_003075.7
 BEDTOOLS=$(command -v bedtools)
 
-
-# 2) Arg parsing
+# 2) Parsing args
 [[ $# -ne 1 ]] && { echo "Usage: $0 <window_size_bp>"; exit 1; }
 WIN=$1
 OUTDIR="windows_${WIN}_full"
-BEDFILE="${OUTDIR}/chr4_${WIN}.bed"
+BEDFILE="${OUTDIR}/tair10_${WIN}.bed"
+STEP=$(( WIN / 2 ))
 
 mkdir -p "$OUTDIR"
 
-# 3) Building BED of contiguous windows
 
-$BEDTOOLS makewindows -g "$CHR4_FASTA.fai" -w "$WIN" -s "$WIN" \
+# 3) Building BED of contiguous windows across chr4 (actually now is the whole genome)
+
+$BEDTOOLS makewindows -g "$CHR4_FASTA.fai" -w "$WIN" -s "$STEP" \
   | awk -v OFS="\t" '{print $1,$2,$3, $1"_"$2"_"$3}' > "$BEDFILE"
 
 echo "Creating BED for ${WIN}-bp windows …"
+#$BEDTOOLS makewindows -g /mnt/gs21/scratch/dasilvaf/evo2_arabidopsis/GCF_000001735.4_TAIR10.1_genomic.fna.fai -w "$WIN" -s "$WIN" \
+#    | awk -v OFS="\t" '{print $1,$2,$3, "NC_003075.7_"$2"_"$3}' > "$BEDFILE"
+
 
 # 4) Extracting multi-FASTA, then splitting into individual files
-
 echo "Extracting FASTA …"
 MULTIFASTA="${OUTDIR}/chr4_${WIN}.fa"
 $BEDTOOLS getfasta -fi "$CHR4_FASTA" -bed "$BEDFILE" -name -fo "$MULTIFASTA"
@@ -62,7 +67,7 @@ also i am logging on h200 with salloc
 ```python
 #!/usr/bin/env python3
 """
-embed_evo2_dir.py – create Evo2 embeddings for *all* FASTA windows in a folder
+embed_evo2.py – create Evo2 embeddings for *all* FASTA windows in a folder
 """
 
 import argparse
@@ -164,40 +169,63 @@ if __name__ == "__main__":
     main()
 ```
 
-and this is the slurm script (Actually this is not working. I am just logging into the node with salloc and running the command directly)
->singularity exec --nv --writable-tmpfs   --pwd /workspace   -B "$PWD/huggingface:/root/.cache/huggingface"   -B "$PWD/windows_8192_full:/workspace/windows_8192_full"   -B "$PWD/embeddings_8192_full:/workspace/embeddings_8192_full"   -B "$PWD/embed_evo2.py:/workspace/embed_evo2.py"   "$PWD/evo2_latest.sif"   python3 /workspace/embed_evo2.py         --indir  /workspace/windows_8192_full         --outdir /workspace/embeddings_8192_full
+and this is the slurm script
 
 ```bash
 #!/bin/bash --login
-#SBATCH --job-name=iwgc_one
+#SBATCH --job-name=evo2_20000_2_full          # change if you benchmark other sizes
 #SBATCH -N 1
-#SBATCH --gpus-per-node=h200:1
-#SBATCH --cpus-per-gpu=16
-#SBATCH --mem=64G
-#SBATCH --time=1:00:00
-#SBATCH -o "/mnt/gs21/scratch/dasilvaf/evo2/logs/stdout.%x.%j"
-#SBATCH -e "/mnt/gs21/scratch/dasilvaf/evo2/logs/stderr.%x.%j"
+#SBATCH --gpus-per-node=h200:1            # 1 × NVIDIA H200
+#SBATCH --cpus-per-gpu=40                 # plenty for I/O + tokeniser
+#SBATCH --mem=64G                         # adjust if you need more RAM
+#SBATCH --time=4:00:00                    # queue limit on “short”
+#SBATCH -o "/mnt/gs21/scratch/dasilvaf/evo2/logs/stdout.%x.%j.%N"
+#SBATCH -e "/mnt/gs21/scratch/dasilvaf/evo2/logs/stderr.%x.%j.%N"
 
-FASTA=NC_003075.7_0_8192.fa              # pick any one file
-WINDIR=$PWD/windows_8192
-OUTDIR=$PWD/embeddings_8192
-SCRIPT=$PWD/embed_evo2.py
-SIF=$PWD/evo2_latest.sif
-HFCACHE=$PWD/huggingface
 
-echo "START $(date --iso-8601=seconds)  $(hostname)"
+# 1) Setting user adjustable paths 
 
-singularity exec --nv \
+WORKDIR=$PWD                               # directory where you launch sbatch
+SIF=$WORKDIR/evo2_latest.sif               # container image
+SCRIPT=$WORKDIR/embed_evo2.py              # updated wrapper
+HFCACHE=$WORKDIR/huggingface               # holds HF auth token / model cache
+INDIR=$WORKDIR/windows_20000_full           # input FASTA windows (bind mount)
+OUTDIR=$WORKDIR/embeddings_20000_full       # will receive .pt tensors
+
+echo "============================================================"
+echo "JOB  START : $(date --iso-8601=seconds)"
+echo "NODE       : $(hostname)"
+echo "SLURM ID   : $SLURM_JOB_ID"
+echo "============================================================"
+
+# 1) Main work
+singularity exec --nv --writable-tmpfs --pwd /workspace \
   -B "$HFCACHE:/root/.cache/huggingface" \
-  -B "$WINDIR:/workspace/windows" \
-  -B "$OUTDIR:/workspace/embeddings" \
+  -B "$INDIR:/workspace/windows_20000_full" \
+  -B "$OUTDIR:/workspace/embeddings_20000_full" \
   -B "$SCRIPT:/workspace/embed_evo2.py" \
   "$SIF" \
   python3 /workspace/embed_evo2.py \
-        --fasta "/workspace/windows/$FASTA" \
-        --outdir /workspace/embeddings \
+        --indir  /workspace/windows_20000_full \
+        --outdir /workspace/embeddings_20000_full
+STATUS=$?
 
-echo "END   $(date --iso-8601=seconds)"
-echo "DEBUG host WINDIR = $WINDIR"
-ls -1 "$WINDIR" | head
+
+# 2)  Resource-usage summary
+
+
+echo "RESOURCE SUMMARY (sacct)"
+sacct -j "$SLURM_JOB_ID" \
+      --units=M \
+      --format=JobIDRaw,Elapsed,MaxRSS,MaxVMSize,AveRSS,AveCPU,MaxRSSNode,AllocTRES,ReqTRES%30 \
+      --parsable2 2>/dev/null \
+  || {
+        echo "sacct data not yet available – falling back to sstat"
+        sstat -j "${SLURM_JOB_ID}.batch" \
+              --format=MaxRSS,MaxVMSize,AveRSS,AveCPU,MaxDiskRead,MaxDiskWrite \
+              --units=M
+     }
+
+echo "EXIT CODE  : $STATUS"
+echo "JOB  END   : $(date --iso-8601=seconds)"
 ``` 
