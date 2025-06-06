@@ -173,11 +173,11 @@ and this is the slurm script
 
 ```bash
 #!/bin/bash --login
-#SBATCH --job-name=evo2_20000_2_full          # change if you benchmark other sizes
+#SBATCH --job-name=evo2_20000_2_full         
 #SBATCH -N 1
 #SBATCH --gpus-per-node=h200:1            # 1 × NVIDIA H200
-#SBATCH --cpus-per-gpu=40                 # plenty for I/O + tokeniser
-#SBATCH --mem=64G                         # adjust if you need more RAM
+#SBATCH --cpus-per-gpu=40                 
+#SBATCH --mem=64G                         
 #SBATCH --time=4:00:00                    # queue limit on “short”
 #SBATCH -o "/mnt/gs21/scratch/dasilvaf/evo2/logs/stdout.%x.%j.%N"
 #SBATCH -e "/mnt/gs21/scratch/dasilvaf/evo2/logs/stderr.%x.%j.%N"
