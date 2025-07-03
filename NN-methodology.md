@@ -1,6 +1,4 @@
-<html><head></head><body><p>Below is a ready-to-paste draft for your <strong>GitHub Wiki</strong>.<br>
-It explains why ReMap 2022 is the optimal training label source for Evo 2, lists peer-reviewed ML papers that already rely on ReMap or similar <em>candidate</em> CRE sets, and clarifies why we reserve the much smaller “validated” collections (VISTA, REDfly, EPD-new…) for benchmarking instead of training.</p>
-<hr>
+
 <h2>Visão geral</h2>
 <p>ReMap 2022 oferece o catálogo mais amplo e controlado de <em>cis-regulatory modules</em> (CRMs) já reunido para <strong>Arabidopsis thaliana</strong> (228 k – 233 k regiões). Ele combina curadoria de qualidade ENCODE-like com clustering de picos ChIP/DAP para entregar <em>hot-spots</em> de co-ligação de múltiplos fatores – excelentes rótulos <strong>fracos</strong>, mas em grande escala, para redes profundas. Trabalhos recentes treinam CNNs, Transformers, GCNs e regressões em <strong>candidatos</strong> desse tipo e usam os poucos milhares de CREs <em>in vivo</em> validados (VISTA, REDfly, STARR-seq, EPD-new) apenas para <strong>teste externo</strong>. Essa abordagem maximiza poder estatístico, evita <em>overfitting</em> e segue o padrão de publica-ções de 2021-2025.</p>
 <hr>
