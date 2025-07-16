@@ -6,3 +6,4 @@ Welcome to the Evo2_BASF wiki!
 - [Embeddings on H200](https://github.com/danifilho/Evo2_BASF/wiki/Embeddings-on-H200)
 - [>200kbp windows H200 embeddings](https://github.com/danifilho/Evo2_BASF/wiki/-200kbp-windows-H200-embeddings)
 - [Neural network methodology](https://github.com/danifilho/Evo2_BASF/wiki/NN-methodology)
+- [Metodologia segundo o Nick](https://github.com/danifilho/Evo2_BASF/wiki/Metodologia-segundo-nick)
