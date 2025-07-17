@@ -64,3 +64,13 @@ bedtools intersect -u \
 	-	Verificamos que todos os BEDs usam Chr1…Chr5 ChrC ChrM.
 	-	cut -f4 hits128_gene.bed | sort | uniq -d → nenhum ID duplicado.
 
+> Eu tive problemas para gerar o y_genes.npy por conta do arquivo windows.bed, que está com os cromossomos identificados por 1, 2, 3, 4, 5, C e M, ao invés da anotação que estou usando. Agora, cirei outro arquivo hits_gene_embed.bed com a anotação correta com
+
+```bash
+# usa o BED de embeddings (windows.bed) vs. janelas-gene
+bedtools intersect -u \
+    -a windows.bed \
+    -b gene_win.bed \
+    > hits_gene_embed.bed
+```
+
