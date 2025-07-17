@@ -24,8 +24,8 @@ module load BEDTools/2.31.0-GCC-12.3.0
 ```
 
 <p> criamos o arquivo com a janela de quase 150kbp<p>
-```bash
 
+```bash
 # 3.1  149 952 bp (≈150 kb)
 bedtools makewindows -g TAIR10.fna.fai -w 149952 \
   | awk -f to_std.awk > windows149k_std.bed      # 1…5 C M
@@ -36,13 +36,15 @@ bedtools makewindows -g TAIR10.fna.fai -w 128 \
 awk 'BEGIN{FS=OFS="\t"}{print $0,"win128_"NR}' tmp128.bed > windows128_std.bed
 rm tmp128.bed
 ```
-<p> agora criaremos o arquivo com apenas genes
+<p> agora criaremos o arquivo com apenas genes<p>
+
 ```bash
 grep -P '\tgene\t' TAIR10.gff3 \
   | awk -f to_std.awk > genes_only_std.gff3
 ```
 
 <p> Criaremos um arquivo bed dizendo quais dessas janelas de quase 150kbp possuem genes<p>
+
 ```bash
 bedtools intersect -u \
   -a windows149k_std.bed \
@@ -50,13 +52,84 @@ bedtools intersect -u \
   > gene_win.bed
 ``` 
 <p> Agora, entre essas janelas curtas de 128bp, queremos verificar quantas delas contém genes <p>
+
 ```bash
 bedtools intersect -u \
   -a windows128_std.bed \
   -b gene_win.bed \
   > hits_gene_embed.bed
 ```
-<p>Esse arquivo final hits_gene_embed.bed 
+###Criando o X.npy
+<p> para isso, precisamos logar em um nó com memória RAM suficiente, mas estamos usando memmap para reduzir o consumo. Entrei no nó usando salloc: <p>
+
+```bash
+salloc -p intel18 -N1 -w skl-141 -c 32 --mem=0 -t 02:00:00 -J prep_evo2
+```
+
+<p> É necessário adaptar a versão do torch e numpy, assim como rodar os seguintes módulos:<p>
+
+```bash
+module purge
+module load foss/2023a
+module load BEDTools/2.31.0-GCC-12.3.0
+
+python -m pip install --no-cache-dir \
+    "numpy<2" pandas tqdm "torch==2.2.2+cpu" \
+    -f https://download.pytorch.org/whl/torch_stable.html
+```
+
+<p>A seguir, utilizamos o seguinte script para criar o dataset X.npy com o uso das embeddings do Evo2<p>
+
+```python
+#!/usr/bin/env python
+"""
+make_X.py
+Cria X.npy (float32 memmap) e meta.tsv usando embeddings Evo2-7B
+de shards de 149 952 bp.  RAM (~3 GB) • tempo ~30 min (32 CPU).
+"""
+
+from pathlib import Path
+import torch, numpy as np, pandas as pd
+from tqdm import tqdm
+
+# ── parâmetros ─────────────────────────────────────────────────────────────
+WIN     = 128
+EMB_DIR = Path("dasilvaf@skl-141:/mnt/gs21/scratch/dasilvaf/evo2$ cd create_embeddings/")     # ajuste se necessário
+OUT_X   = Path("X.npy")
+OUT_META= Path("meta.tsv")
+
+# ── descobrir shape global ─────────────────────────────────────────────────
+shards = sorted([p for p in EMB_DIR.glob("*.pt")
+                 if int(p.stem.rsplit("_",2)[2]) - int(p.stem.rsplit("_",2)[1]) == 149_952])
+d = torch.load(shards[0], map_location="cpu").shape[1]
+N = len(shards) * (149_952 // WIN)           # 1171 janelas por shard
+
+print(f"{len(shards)} shards  ·  {N:,} janelas  ·  d = {d}")
+
+# ── memmap de saída ────────────────────────────────────────────────────────
+X_mm = np.memmap(OUT_X, dtype="float32", mode="w+", shape=(N, d))
+meta_rows, ptr = [], 0
+
+# ── processar shards ───────────────────────────────────────────────────────
+for sh in tqdm(shards, desc="embeddings"):
+    raw = torch.load(sh, map_location="cpu").float()        # (149 952, d)
+    n_win = raw.shape[0] // WIN                            # 1171
+    tens = raw[: n_win*WIN].view(n_win, WIN, d).mean(dim=1).numpy()
+    ids  = [f"{sh.stem}::{i}" for i in range(n_win)]
+
+    X_mm[ptr:ptr+n_win] = tens
+    meta_rows.extend({"id": uid} for uid in ids)
+    ptr += n_win
+
+# ── salvar metadados ───────────────────────────────────────────────────────
+pd.DataFrame(meta_rows).to_csv(OUT_META, sep="\t", index=False)
+print("✔️  X.npy e meta.tsv criados")
+```
+
+>estou aguardando o código terminar de rodar 
+--- 
+
+
 1.	Motivação
 Se uma janela de 150 kb contém pelo menos um gene, há grande chance de haver algum elemento regulatório ativo (CRE) dentro dela.
 Resultado: rótulo positivo = “janela 128 bp está dentro de uma janela 150 kb que contém gene”.
