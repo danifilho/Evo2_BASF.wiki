@@ -1,8 +1,62 @@
+### to_std.awk
+<p> o arquivo to_std.awk é simplesmente pensado em padronização, por conta da diversidade de anotações para o nome dos cromossomos (alguns Chr1, outros 1 outros NC...). <p>
+
+```bash
+BEGIN{FS=OFS="\t";
+  map["NC_003070.9"]="1"; map["NC_003071.7"]="2"; map["NC_003074.8"]="3";
+  map["NC_003075.7"]="4"; map["NC_003076.8"]="5"; map["NC_000932.1"]="C";
+  map["NC_037304.1"]="M";  # organelos
+  map["Chr1"]="1"; map["Chr2"]="2"; map["Chr3"]="3"; map["Chr4"]="4";
+  map["Chr5"]="5"; map["ChrC"]="C"; map["ChrM"]="M";
+}
+{if($1 in map) $1=map[$1]; print}
+``` 
+
+<p> uso genérico:<p>
+
+```bash
+awk -f to_std.awk INFILE > OUT_STD.bed
+```
+
 ### Carregando o modulo 
 ```bash
 module load BEDTools/2.31.0-GCC-12.3.0
 ```
 
+<p> criamos o arquivo com a janela de quase 150kbp<p>
+```bash
+
+# 3.1  149 952 bp (≈150 kb)
+bedtools makewindows -g TAIR10.fna.fai -w 149952 \
+  | awk -f to_std.awk > windows149k_std.bed      # 1…5 C M
+
+# 3.2  128 bp
+bedtools makewindows -g TAIR10.fna.fai -w 128 \
+  | awk -f to_std.awk > tmp128.bed
+awk 'BEGIN{FS=OFS="\t"}{print $0,"win128_"NR}' tmp128.bed > windows128_std.bed
+rm tmp128.bed
+```
+<p> agora criaremos o arquivo com apenas genes
+```bash
+grep -P '\tgene\t' TAIR10.gff3 \
+  | awk -f to_std.awk > genes_only_std.gff3
+```
+
+<p> Criaremos um arquivo bed dizendo quais dessas janelas de quase 150kbp possuem genes<p>
+```bash
+bedtools intersect -u \
+  -a windows149k_std.bed \
+  -b genes_only_std.gff3 \
+  > gene_win.bed
+``` 
+<p> Agora, entre essas janelas curtas de 128bp, queremos verificar quantas delas contém genes <p>
+```bash
+bedtools intersect -u \
+  -a windows128_std.bed \
+  -b gene_win.bed \
+  > hits_gene_embed.bed
+```
+<p>Esse arquivo final hits_gene_embed.bed 
 1.	Motivação
 Se uma janela de 150 kb contém pelo menos um gene, há grande chance de haver algum elemento regulatório ativo (CRE) dentro dela.
 Resultado: rótulo positivo = “janela 128 bp está dentro de uma janela 150 kb que contém gene”.
