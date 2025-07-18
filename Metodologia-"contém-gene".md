@@ -59,7 +59,9 @@ bedtools intersect -u \
   -b gene_win.bed \
   > hits_gene_embed.bed
 ```
-###Criando o X.npy
+---
+
+# Criando o X.npy
 <p> para isso, precisamos logar em um nó com memória RAM suficiente, mas estamos usando memmap para reduzir o consumo. Entrei no nó usando salloc: <p>
 
 ```bash
@@ -94,7 +96,7 @@ from tqdm import tqdm
 
 # ── parâmetros ─────────────────────────────────────────────────────────────
 WIN     = 128
-EMB_DIR = Path("dasilvaf@skl-141:/mnt/gs21/scratch/dasilvaf/evo2$ cd create_embeddings/")     # ajuste se necessário
+EMB_DIR = Path("/mnt/gs21/scratch/dasilvaf/evo2/create_embeddings/embeddings_149952_full")     # ajuste se necessário
 OUT_X   = Path("X.npy")
 OUT_META= Path("meta.tsv")
 
@@ -124,17 +126,86 @@ for sh in tqdm(shards, desc="embeddings"):
 # ── salvar metadados ───────────────────────────────────────────────────────
 pd.DataFrame(meta_rows).to_csv(OUT_META, sep="\t", index=False)
 print("✔️  X.npy e meta.tsv criados")
+
+
 ```
 
->estou aguardando o código terminar de rodar 
+<p>O resultado se parece com algo assim<p>
+
+```bash
+dasilvaf@skl-141:/mnt/gs21/scratch/dasilvaf/evo2/create_dataset/gene_methodology$ python make_X.py 
+1584 shards  ·  1,854,864 janelas  ·  d = 4096
+embeddings: 100%|███████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 1584/1584 [50:12<00:00,  1.90s/it]
+✔️  X.npy e meta.tsv criados
+```
+
 --- 
+
+# Criando o y_gene.py
+
+<p> Agora, o foco consiste em criar a database y.npy com os hits e a metodologia "contém gene". O Foco será comparar aqs janelas de 128bp. Para isso, utilizaremos o seguinte script:<p>
+
+```python
+#!/usr/bin/env python
+# make_y_gene.py  ------------------------------------------------------------
+"""
+Gera y_gene.npy (rótulo 0/1) usando:
+  • windows_std.bed  (janelas 128 bp, IDs shard::idx, cromossomos 1-5 C M)
+  • windows149k_std.bed  (janelas 150 kb)
+  • genes_only_std.gff3  (genes TAIR padronizados)
+Saída: y_gene.npy – vetor uint8 alinhado a X.npy / meta.tsv
+"""
+
+from pathlib import Path
+import subprocess, numpy as np, pandas as pd
+
+WIN128   = Path("windows_std.bed")
+WIN150   = Path("windows149k_std.bed")
+GENES    = Path("genes_only_std.gff3")
+
+GENE_WIN = Path("gene_win.bed")           # 150 kb com ≥1 gene
+HITS_BED = Path("hits_gene_embed.bed")    # 128 bp positivos
+META     = Path("meta.tsv")
+OUT_YG   = Path("y_gene.npy")
+
+# 1) janelas 150 kb que contêm gene -----------------------------------------
+subprocess.check_call(
+    ["bedtools","intersect","-u",
+     "-a", str(WIN150), "-b", str(GENES)],
+    stdout=GENE_WIN.open("w")
+)
+
+# 2) janelas 128 bp dentro dessas 150 kb ------------------------------------
+subprocess.check_call(
+    ["bedtools","intersect","-u",
+     "-a", str(WIN128), "-b", str(GENE_WIN)],
+    stdout=HITS_BED.open("w")
+)
+hit_ids = {l.split("\t")[3].strip() for l in HITS_BED.open()}
+
+# 3) vetor de rótulos --------------------------------------------------------
+meta = pd.read_csv(META, sep="\t")
+y_gene = np.fromiter((uid in hit_ids for uid in meta.id),
+                     dtype="uint8", count=len(meta))
+np.save(OUT_YG, y_gene)
+print("✔️  y_gene.npy salvo  –  % positivos =", y_gene.mean()*100)
+```
+
+<p> tive um resultado assim<p>
+
+```bash
+y_gene.npy salvo  –  % positivos = 99.24269380396622
+```
+
+
+---
 
 
 1.	Motivação
 Se uma janela de 150 kb contém pelo menos um gene, há grande chance de haver algum elemento regulatório ativo (CRE) dentro dela.
 Resultado: rótulo positivo = “janela 128 bp está dentro de uma janela 150 kb que contém gene”.
 
-2.	Construção das janelas grandes (150 kb)
+2.	Conversão das 
 ```bash
 bedtools makewindows -g ../evo2_arabidopsis/GCF_000001735.4_TAIR10.1_genomic.fna.fai -w 149952 > windows149k.bed
 ```
