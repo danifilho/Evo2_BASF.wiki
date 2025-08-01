@@ -1,10 +1,11 @@
 # Summary
 - [1. Fasta file generation](#Fasta_file_generation)
-- [2. Embeddings extraction with Evo2](Embeddings_extraction_with_evo2)
-- [3. Creating the Y.npy from ReMap 2022](reating_the_y.npy)
+- [2. Embeddings extraction with Evo2](#Embeddings_extraction_with_evo2)
+- [3. Creating the Y.npy from ReMap 2022](#Creating_the_y.npy)
 
+<a name="Fasta_file_generation"></a> 
 # 1. Fasta file generation
-<a name="Fasta_file_generation"></a>
+
 <p> The objective is to cut the TAIR10 reference genome to generate the windows for teh embeddings. For this, we used generate_windows.sh that<p>
  
 - Calls bedtools makewindows -g TAIR10.fna.fai -w $WIN -s $STEP (WIN=149 952 bp, STEP=WIN/2 to 50% overlap)
@@ -65,8 +66,9 @@ echo "DONE – FASTA windows in $OUTDIR/"
 
 - The output is the directory windows_149952_full/ with one FASTA per chromosome, splitted in individual files .fa one per window.
 
-# 2 Embeddings extractions with evo2
 <a name="Embeddings_extraction_with_evo2"></a>
+# 2 Embeddings extractions with evo2
+
 - Transform each window in a embeddings tensor (L, d) ready to downstream
 - embed_evo2.py 
     - Tokenization: each sequence with L lengh is converted in IDs by Evo2 tokenizer;
@@ -201,8 +203,9 @@ if __name__ == "__main__":
     main()
 ```
 
-# Creating the Y.npy with the labels from ReMap2022
 <a name="Creating_the_y.npy"></a>
+# 3. Creating the Y.npy with the labels from ReMap2022
+
 - For each window (each .pt shard), we wabt a vector of lenght 149952 (one position per bp that contains 
     - 1 for nucleotides that overlap CRM peaks from ReMap2022 
     - 0 for the rest
@@ -229,8 +232,7 @@ gzip -dc remap2022_crm_macs2_TAIR10_v1_0.bed.gz |
 ``` 
 
 Then, using the script make_masks_150kb.py that 
-- Carrega em memória todos os picos CRM padronizados (crm_std.bed) num dicionário
-{ cromossomo → [(start₁,end₁), (start₂,end₂), …] }
+- Uploads in memory all the CRM standardized peaks (crm_std.bed) in a dictionary { cromossome → [(start₁,end₁), (start₂,end₂), …] }
 
 - For each .pt file, in embeddings_149952_full/:
     - Extracts the name of the file (uid =  "NC_003070.9_0_149952")
