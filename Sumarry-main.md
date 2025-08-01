@@ -1,5 +1,5 @@
 # Summary
-- [1. Fasta file generation](Fasta_file_generation)
+- [1. Fasta file generation](#Fasta_file_generation)
 - [2. Embeddings extraction with Evo2](Embeddings_extraction_with_evo2)
 - [3. Creating the Y.npy from ReMap 2022](reating_the_y.npy)
 
