@@ -79,6 +79,7 @@ echo "DONE – FASTA windows in $OUTDIR/"
 ```
 
 - The output is the directory windows_149952_full/ with one FASTA per chromosome, splitted in individual files .fa one per window.
+- We also have a single .bed file for all the windows called tair10_149952.bed (hold on cause we're going to use it later at [3. Y.npy datast](#Y.npy_dataset))
 
 <a name="Embeddings_extraction_with_evo2"></a>
 # 2 Embeddings extractions with evo2
@@ -86,10 +87,23 @@ echo "DONE – FASTA windows in $OUTDIR/"
 ## 2.1 Hugging face and singularity image for evo2
 <p>For this step, a hugging face cache was necessary. This was the only way I was able to run Evo2, maybe we can find an optimal way but i just needed to configure at once<p>
 
-### 2.1.1 Evo2 singularity image
+### 2.1.1 Evo2 conda environment
 ```bash
+# Creating conda environmet
+conda create -n Evo2 python=3.12
+
+conda activate Evo2
+conda install -c nvidia cuda-nvcc cuda-cudart-dev
+conda install -c conda-forge transformer-engine-torch=2.3.0
+pip install flash-attn==2.8.0.post2 --no-build-isolation
+
 # Clonning evo2 repo
-git clone --recurse-submodules https://github.com/ArcInstitute/evo2.git && cd evo2/
+git clone https://github.com/arcinstitute/evo2
+cd evo2
+pip install -e .
+
+# test set 
+python -m evo2.test.test_evo2_generation --model_name evo2_7b
 ```
 
 ### 2.1.2 Hugging face CLI login
@@ -105,18 +119,188 @@ pip install --user --upgrade huggingface-hub
 mkdir -p $PWD/huggingface
 cp ~/.cache/huggingface/token $PWD/huggingface/
 chmod 600 $PWD/huggingface/token
-
-#I needed to install transformer engine with pip
-
-
-
-# Running the test script inside the container
-singularity exec --nv \
-  -B "$PWD":/app \
-  -B huggingface_cache:/root/.cache/huggingface \
-  ./evo2.sif \
-  python3 evo2/test/test_evo2.py --model_name evo2_7b
 ```
+
+## 2.2 Embeddings extraction script
+### 2.2.1 Some errors and configuration on HPCC
+<p>I logged into salloc and used the conda environment to extract the embeddings <p>
+
+>salloc --gpus=h200:1 --cpus-per-gpu=16 --mem=64G --time=2:00:00
+
+- <p>For some reason, i was facing some memory issues called 'OSError: [Errno 122] Disk quota exceeded: '/mnt/home/dasilvaf/.triton/cache/QLAEYTJR4KV5WSBGJKRUAKVP475DE47NW7P4XMI2RFXBOIE5TZ4Q''. So I had to move the triton cache to my $SCRATCH with<p> 
+
+```bash
+export TRITON_CACHE_DIR=/mnt/gs21/scratch/dasilvaf/.triton_cache
+```
+- Also, i was dealing with the following error bc the python and the conda libs were separated while using salloc. The solution was just to source the miniconda path before activating the environment
+
+```bash
+# The error
+OSError: libcudnn_graph.so.9: cannot open shared object file: No such file or directory
+
+# How to fix
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate evo2_env
+```
+## Using embed_evo2.py with salloc
+
+<p>The command was quite big, but i needed to pinpoint each directory with perfection (this might be automatized with nextflow or snakemake easily though)
+
+```bash
+# If the hf_cache flag isn't working properly, please try to export befor running
+export HF_HOME="$HFCACHE"
+
+# Command
+python /mnt/gs21/scratch/dasilvaf/evo2/nick/create_embeddings/embed_evo2.py \
+       --indir  /mnt/gs21/scratch/dasilvaf/evo2/nick/create_windows/windows_test_149952_full \
+       --outdir /mnt/gs21/scratch/dasilvaf/evo2/nick/create_embeddings/embeddings_149952_full \
+       --model  evo2_7b \
+       --layer  blocks.28.mlp.l3 \
+       --recursive \
+       --hf_cache /mnt/gs21/scratch/dasilvaf/evo2/nick/huggingface
+
+```
+>This process for the 149952 windows took me 4 hours aprox. with the following script
+
+```python
+#!/usr/bin/env python3
+"""
+embed_evo2.py – gera embeddings Evo 2 para todas as janelas FASTA em um diretório.
+
+Uso básico (GPU):
+    python embed_evo2.py \
+        --indir fasta_windows/ \
+        --outdir embeddings_full \
+        --model evo2_7b \
+        --layer blocks.28.mlp.l3 \
+        --recursive \
+        --hf_cache ./huggingface        # opcional: onde salvar os pesos
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import sys
+import time
+from typing import List
+
+import torch
+from evo2 import Evo2
+from tqdm import tqdm
+
+
+# --------------------------------------------------------------------------- #
+#  Argumentos de linha de comando                                             #
+# --------------------------------------------------------------------------- #
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description="Embed every FASTA window in a directory with Evo 2."
+    )
+    p.add_argument(
+        "--indir",
+        required=True,
+        type=pathlib.Path,
+        help="Diretório com *.fa / *.fasta (janelas).",
+    )
+    p.add_argument(
+        "--outdir",
+        default=pathlib.Path("embeddings_full"),
+        type=pathlib.Path,
+        help="Para onde escrever os tensores .pt (criado se não existir).",
+    )
+    p.add_argument(
+        "--layer",
+        default="blocks.28.mlp.l3",
+        help="Nome da camada a extrair (paper cita blocks.27.mlp.l3).",
+    )
+    p.add_argument(
+        "--model",
+        default="evo2_7b",
+        help="Checkpoint Evo 2 a carregar (evo2_7b, evo2_40b, etc.).",
+    )
+    p.add_argument(
+        "--recursive",
+        action="store_true",
+        help="Explorar subdiretórios dentro de --indir.",
+    )
+    p.add_argument(
+        "--hf_cache",
+        type=pathlib.Path,
+        help="Caminho para cache do HuggingFace (opcional).",
+    )
+    return p.parse_args()
+
+
+# --------------------------------------------------------------------------- #
+#  Utilidades                                                                 #
+# --------------------------------------------------------------------------- #
+def get_fasta_paths(indir: pathlib.Path, recursive: bool) -> List[pathlib.Path]:
+    pattern = "**/*.fa*" if recursive else "*.fa*"
+    return sorted(indir.glob(pattern))
+
+
+def load_sequence(path):
+    return path.read_text().splitlines()[0].strip().upper()
+# --------------------------------------------------------------------------- #
+#  Função principal                                                           #
+# --------------------------------------------------------------------------- #
+def main() -> None:
+    args = parse_args()
+
+    # Configura cache HuggingFace, se solicitado
+    if args.hf_cache:
+        os.environ["HF_HOME"] = str(args.hf_cache)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"-> usando dispositivo: {device}")
+
+    # Instancia o modelo diretamente no device desejado
+    t0 = time.time() 
+    evo2_model = Evo2(args.model)        # sem device=
+    evo2_model.model.to(device)          # move pesos p/ GPU
+    evo2_model.model.eval()              # modo inferência
+
+    tok = evo2_model.tokenizer
+
+    print(f"-> modelo {args.model} carregado em {time.time() - t0:.1f}s")
+
+    # Descobre arquivos FASTA
+    fasta_paths = get_fasta_paths(args.indir, args.recursive)
+    if not fasta_paths:
+        sys.exit(f"Nenhum FASTA encontrado em {args.indir}")
+    args.outdir.mkdir(exist_ok=True, parents=True)
+
+    # Loop principal
+    for fa_path in tqdm(fasta_paths, desc="Embeddings", unit="file"):
+        out_file = args.outdir / f"{fa_path.stem}.pt"
+        if out_file.exists():
+            tqdm.write(f"→ {out_file.name} já existe; pulando.")
+            continue
+
+        sequence = load_sequence(fa_path)
+        input_ids = torch.tensor(tok.tokenize(sequence), dtype=torch.int, device=device).unsqueeze(0)
+
+        with torch.inference_mode():
+            _, embeddings = evo2_model(
+                input_ids, return_embeddings=True, layer_names=[args.layer]
+            )
+
+        torch.save(embeddings[args.layer].squeeze(0).cpu(), out_file)
+        tqdm.write(f"✓ salvo {out_file.name}")
+
+    print(
+        f"\nConcluído – {len(fasta_paths)} arquivos em {time.time() - t0:.1f}s. "
+        f"Tensores em {args.outdir.resolve()}"
+    )
+
+
+if __name__ == "__main__":
+    main()
+
+
+``` 
 
 - Transform each window in a embeddings tensor (L, d) ready to downstream
 - embed_evo2.py 
@@ -140,126 +324,20 @@ t = torch.load(pt_file, map_location="cpu")
 print(f"{pt_file.name} → shape = {tuple(t.shape)}  (L = {t.shape[0]}, d = {t.shape[1]})")
 PY
 
-#and the result was 
-
+# and the result was 
 NC_003070.9_0_149952.pt → shape = (149952, 4096)  (L = 149952, d = 4096)
-
-``` 
-
-The following script is the responsible for the embeddings extraction
-```python
-#!/usr/bin/env python3
-"""
-embed_evo2.py – create Evo2 embeddings for *all* FASTA windows in a folder
-"""
-
-import argparse
-import pathlib
-import sys
-import time
-import torch
-from evo2 import Evo2
-from tqdm import tqdm   # tiny progress bar; pip install tqdm if needed
-
-
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        description="Embed every FASTA window in a directory with Evo2."
-    )
-    p.add_argument(
-        "--indir",
-        required=True,
-        type=pathlib.Path,
-        help="Directory containing *.fa / *.fasta windows.",
-    )
-    p.add_argument(
-        "--outdir",
-        default=pathlib.Path("embeddings_full"),
-        type=pathlib.Path,
-        help="Where .pt tensors will be written (created if missing).",
-    )
-    p.add_argument(
-        "--layer",
-        default="blocks.28.mlp.l3",
-        help="Evo2 layer name for embeddings (paper notes blocks.27.mlp.l3).",
-    )
-    p.add_argument(
-        "--model",
-        default="evo2_7b",
-        help="Which Evo2 checkpoint to load (evo2_7b, evo2_15b-fp16, …).",
-    )
-    p.add_argument(
-        "--recursive",
-        action="store_true",
-        help="Recurse into sub-directories of --indir.",
-    )
-    return p.parse_args()
-
-
-def get_fasta_paths(indir: pathlib.Path, recursive: bool) -> list[pathlib.Path]:
-    pattern = "**/*.fa*" if recursive else "*.fa*"
-    return sorted(indir.glob(pattern))
-
-
-def load_sequence(path: pathlib.Path) -> str:
-    # FASTA windows are one-liner after the header, so grab the 2nd line only
-    return path.read_text().splitlines()[0].strip().upper()
-
-
-def main() -> None:
-    args = parse_args()
-
-    # 1. Model
-    t0 = time.time()
-    evo2_model = Evo2(args.model)
-    tok = evo2_model.tokenizer
-
-    # 2. File list
-    fasta_paths = get_fasta_paths(args.indir, args.recursive)
-    if not fasta_paths:
-        sys.exit(f"No FASTA files found in {args.indir}")
-
-    args.outdir.mkdir(exist_ok=True, parents=True)
-
-    # 3. Iterate
-    for fa_path in tqdm(fasta_paths, desc="Embeddings", unit="file"):
-        out_file = args.outdir / (fa_path.stem + ".pt")
-        if out_file.exists():
-            # Optional: skip to avoid recomputing
-            tqdm.write(f"→ {out_file.name} already exists; skipping.")
-            continue
-
-        sequence = load_sequence(fa_path)
-        input_ids = torch.tensor(tok.tokenize(sequence), dtype=torch.int)[None]
-        if torch.cuda.is_available():
-            input_ids = input_ids.cuda()
-
-        with torch.inference_mode():
-            _, embeddings = evo2_model(
-                input_ids, return_embeddings=True, layer_names=[args.layer]
-            )
-
-        torch.save(embeddings[args.layer].squeeze(0).cpu(), out_file)
-        tqdm.write(f"✓ saved {out_file.name}")
-
-    print(
-        f"\nDone – processed {len(fasta_paths)} files in {time.time() - t0:.1f}s, "
-        f"wrote tensors to {args.outdir.resolve()}"
-    )
-
-
-if __name__ == "__main__":
-    main()
 ```
 
-<a name="Creating_the_y.npy"></a>
-# 3. Creating the Y.npy with the labels from ReMap2022
+# 3 Creating the datasets
+<a name="Y.npy_dataset"></a>
 
+## 3.1 Y.npy dataset (based on ReMap2022 peaks)
 - For each window (each .pt shard), we wabt a vector of lenght 149952 (one position per bp that contains 
     - 1 for nucleotides that overlap CRM peaks from ReMap2022 
     - 0 for the rest
 
-> I noticed that i didn't standardized the name of the chromosomes for all the files that i was dealing and it was generating some erros, so i added this normalization step, with the script to_std.awk: 
+### 3.1.1 Chromosomes standardizing
+<p>I was having some conflicts trying to use the data from TAIR10 and ReMap2022 database, because they were using different chromosome notations. Using the script to_std.awk, I converted both with a standardized format:
 
 ```bash 
 BEGIN{FS=OFS="\t";
@@ -270,15 +348,26 @@ BEGIN{FS=OFS="\t";
   map["Chr5"]="5"; map["ChrC"]="C"; map["ChrM"]="M";
 }
 { if($1 in map) $1=map[$1]; print } 
+```
+<p>Usage:<p>
 
-Usage: 
-awk -f to_std.awk tair10_149952.bed > windows149k_std.bed
+```bash 
+# standardizing ReMap CRM
+awk -f to_std.awk /mnt/gs21/scratch/dasilvaf/evo2/nick/create_dataset/ReMap/remap2022_crm_macs2_TAIR10_v1_0.bed.gz > crm_std.bed
 
-# in the same way, standardized CRM remap database
-gzip -dc remap2022_crm_macs2_TAIR10_v1_0.bed.gz |
-    awk -f to_std.awk > crm_std.bed
+# standardizing windows (the same outputed by the generate_windows.sh script)
+awk -f to_std.awk /mnt/gs21/scratch/dasilvaf/evo2/nick/create_windows/windows_test_149952_full/tair10_149952.bed > windows149k_std.bed
+```
 
-``` 
+
+EU PAREI EM: COMO FAZER O Y.NPY E O X.NPY, APENAS. NÃO AGUENTO MAIS MAS O RESTO ESTA FUNCIONANDO. 
+---
+
+<a name="Creating_the_y.npy"></a>
+# 3. Creating the Y.npy with the labels from ReMap2022
+
+
+
 
 Then, using the script make_masks_150kb.py that 
 - Uploads in memory all the CRM standardized peaks (crm_std.bed) in a dictionary { cromossome → [(start₁,end₁), (start₂,end₂), …] }
