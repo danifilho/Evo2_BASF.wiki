@@ -7,7 +7,21 @@
 # 1. Fasta file generation
 
 <p> The objective is to cut the TAIR10 reference genome to generate the windows for teh embeddings. For this, we used generate_windows.sh that<p>
- 
+<p> Everything was runned inside dev-amd4-h200. First you need to activate Betools module <p>
+
+```bash
+module load BEDTools/2.31.0-GCC-12.3.0
+
+# Then when you load the script specifying the window size 
+./generate_windows_chr4.sh 149952
+# You will see something like
+Creating BED for 149952-bp windows …
+Extracting FASTA …
+Splitting multi-FASTA into individual files …
+DONE – FASTA windows in windows_test_149952_full/
+# it took me 5 minutes
+```
+
 - Calls bedtools makewindows -g TAIR10.fna.fai -w $WIN -s $STEP (WIN=149 952 bp, STEP=WIN/2 to 50% overlap)
 - Adjust the names with awk to generate <chr>_<start>_<end> for each BED line.
 
@@ -68,6 +82,41 @@ echo "DONE – FASTA windows in $OUTDIR/"
 
 <a name="Embeddings_extraction_with_evo2"></a>
 # 2 Embeddings extractions with evo2
+
+## 2.1 Hugging face and singularity image for evo2
+<p>For this step, a hugging face cache was necessary. This was the only way I was able to run Evo2, maybe we can find an optimal way but i just needed to configure at once<p>
+
+### 2.1.1 Evo2 singularity image
+```bash
+# Clonning evo2 repo
+git clone --recurse-submodules https://github.com/ArcInstitute/evo2.git && cd evo2/
+```
+
+### 2.1.2 Hugging face CLI login
+```bash
+# (this will be at the main directory /evo2 dir)
+pip install --user --upgrade huggingface-hub
+~/.local/bin/huggingface-cli login
+
+# You will see something like
+ ~/.local/bin/huggingface-cli login
+
+# Preparing local hugging face cache
+mkdir -p $PWD/huggingface
+cp ~/.cache/huggingface/token $PWD/huggingface/
+chmod 600 $PWD/huggingface/token
+
+#I needed to install transformer engine with pip
+
+
+
+# Running the test script inside the container
+singularity exec --nv \
+  -B "$PWD":/app \
+  -B huggingface_cache:/root/.cache/huggingface \
+  ./evo2.sif \
+  python3 evo2/test/test_evo2.py --model_name evo2_7b
+```
 
 - Transform each window in a embeddings tensor (L, d) ready to downstream
 - embed_evo2.py 
