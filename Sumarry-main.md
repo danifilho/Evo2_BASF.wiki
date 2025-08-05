@@ -193,9 +193,8 @@ from evo2 import Evo2
 from tqdm import tqdm
 
 
-# --------------------------------------------------------------------------- #
-#  Argumentos de linha de comando                                             #
-# --------------------------------------------------------------------------- #
+# Command line arguments
+ 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Embed every FASTA window in a directory with Evo 2."
@@ -234,10 +233,6 @@ def parse_args() -> argparse.Namespace:
     )
     return p.parse_args()
 
-
-# --------------------------------------------------------------------------- #
-#  Utilidades                                                                 #
-# --------------------------------------------------------------------------- #
 def get_fasta_paths(indir: pathlib.Path, recursive: bool) -> List[pathlib.Path]:
     pattern = "**/*.fa*" if recursive else "*.fa*"
     return sorted(indir.glob(pattern))
@@ -245,9 +240,8 @@ def get_fasta_paths(indir: pathlib.Path, recursive: bool) -> List[pathlib.Path]:
 
 def load_sequence(path):
     return path.read_text().splitlines()[0].strip().upper()
-# --------------------------------------------------------------------------- #
-#  Função principal                                                           #
-# --------------------------------------------------------------------------- #
+
+# Main function
 def main() -> None:
     args = parse_args()
 
