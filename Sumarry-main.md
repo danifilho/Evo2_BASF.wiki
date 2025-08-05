@@ -139,8 +139,10 @@ export TRITON_CACHE_DIR=/mnt/gs21/scratch/dasilvaf/.triton_cache
 OSError: libcudnn_graph.so.9: cannot open shared object file: No such file or directory
 
 # How to fix
+module purge
 source ~/miniconda3/etc/profile.d/conda.sh
-conda activate evo2_env
+conda activate Evo2
+hash -r  
 ```
 ## Using embed_evo2.py with salloc
 
