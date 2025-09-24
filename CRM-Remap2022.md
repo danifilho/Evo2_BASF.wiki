@@ -79,8 +79,114 @@ k	cov_frac	N_CRM	bp_cobertos	width_median
 40  0.1657  33231   19834857  579
 50  0.1361  26374   16285058  599
 ```
+___
+Passo a Passo no Terminal
+# 1. Carregar o BEDTools e verificar arquivos
+
+```bash 
+# Carregar módulo
+module load BEDTools/2.31.0-GCC-12.3.0
+
+# Verificar se os arquivos existem
+ls -la remap2022_crm_macs2_TAIR10_v1_0.bed genome.std.fai
+```
+2. Ordenar o arquivo BED
+
+```bash
+LC_ALL=C sort -k1,1 -k2,2n remap2022_crm_macs2_TAIR10_v1_0.bed > remap.sorted.bed
+``` 
+3. Calcular tamanho do genoma e alvo
+
+```bash
+TOT_BP=$(awk '{s+=$2} END{print s}' genome.std.fai)
+TARGET_PCT=20
+TARGET_BP=$(awk -v t=$TOT_BP -v p=$TARGET_PCT 'BEGIN{printf("%.0f", t*p/100)}')
+
+echo "Genoma: $TOT_BP bp"
+echo "Alvo 20%: $TARGET_BP bp"
+``` 
+4. Extrair scores únicos em ordem decrescente
+
+```bash
+cut -f5 remap.sorted.bed | LC_ALL=C sort -nr | uniq > scores.desc.txt
+
+# Ver quantos scores temos
+wc -l scores.desc.txt
+``` 
+5. Buscar o melhor score (parte principal)
+
+```bash
+
+BEST_S=""
+BEST_DIFF=999999999
+BEST_LEN=0
+BEST_PCT=0
+
+echo "Buscando melhor score... (isso pode levar um tempo)"
+
+while read -r S; do
+  # Calcular cobertura para este score
+  LEN=$(awk -v s="$S" 'BEGIN{FS=OFS="\t"} $5>=s' remap.sorted.bed | bedtools merge -i - | awk '{L+=($3-$2)} END{print L+0}')
+  
+  # Diferença absoluta do alvo
+  DIFF=$(( (LEN > TARGET_BP) ? (LEN - TARGET_BP) : (TARGET_BP - LEN) ))
+  
+  # Atualizar se for melhor
+  if [ "$DIFF" -lt "$BEST_DIFF" ]; then
+    BEST_DIFF=$DIFF
+    BEST_S=$S
+    BEST_LEN=$LEN
+    BEST_PCT=$(echo "scale=4; 100 * $BEST_LEN / $TOT_BP" | bc)
+    echo "Novo melhor: score=$S, cobertura=$LEN bp ($BEST_PCT%)"
+  fi
+  
+  # Parar opcionalmente se já passou do alvo e a diferença está aumentando
+  if [ $LEN -gt $TARGET_BP ] && [ $DIFF -gt $((BEST_DIFF + 1000000)) ]; then
+    echo "Parando cedo - já passou do alvo e está piorando"
+    break
+  fi
+  
+done < scores.desc.txt
+```
+6. Mostrar resultado final
+
+```bash 
+
+echo "========================================"
+echo "RESULTADO FINAL:"
+echo "========================================"
+echo "Score escolhido: $BEST_S"
+echo "Cobertura: $BEST_LEN bp de $TOT_BP bp"
+echo "Percentual: $BEST_PCT% (alvo: ${TARGET_PCT}%)"
+echo "Diferença: $BEST_DIFF bp"
+```
+
+7. Gerar arquivos finais
+
+```bash
+# Arquivo filtrado pelo score
+awk -v s="$BEST_S" 'BEGIN{FS=OFS="\t"} $5>=s' remap.sorted.bed > remap.S${BEST_S}.bed
+
+# Arquivo mesclado
+bedtools merge -i remap.S${BEST_S}.bed > remap.S${BEST_S}.merged.bed
+
+# BedGraph de cobertura
+bedtools genomecov -i remap.S${BEST_S}.merged.bed -g genome.std.fai -bga > remap.S${BEST_S}.bedGraph
+
+echo "Arquivos gerados:"
+echo "- remap.S${BEST_S}.bed (regiões filtradas)"
+echo "- remap.S${BEST_S}.merged.bed (regiões mescladas)" 
+echo "- remap.S${BEST_S}.bedGraph (cobertura)"
+```
 
 
+8. Verificar resultados
 
+```bash
+# Contar regiões nos arquivos finais
+echo "Regiões filtradas: $(wc -l < remap.S${BEST_S}.bed)"
+echo "Regiões mescladas: $(wc -l < remap.S${BEST_S}.merged.bed)"
 
-
+# Ver primeiras linhas do resultado
+head remap.S${BEST_S}.merged.bed
+``` 
