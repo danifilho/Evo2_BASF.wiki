@@ -1,4 +1,4 @@
-### Chromosomes standardizing
+### 1. Chromosomes standardizing
 I was having some conflicts trying to use the data from TAIR10 and ReMap2022 database, because they were using different chromosome notations. Using the script to_std.awk, I converted both with a standardized format:
 
 ```bash
@@ -33,7 +33,7 @@ awk -f to_std.awk /mnt/gs21/scratch/dasilvaf/evo2/nick/create_windows/windows_te
 
 ```
 ___ 
-### The ReMap coverage
+### 2. The ReMap coverage
 
 Now, there is a problem that the ReMap2022 database covers a significant part of the genome. We need to filter for the most consensual Cis-Regulatory Modules, and this is how it was done:
 
@@ -80,8 +80,8 @@ k	cov_frac	N_CRM	bp_cobertos	width_median
 50  0.1361  26374   16285058  599
 ```
 ___
-Passo a Passo no Terminal
-# 1. Carregar o BEDTools e verificar arquivos
+### 3. Passo a Passo no Terminal
+#### 3.1 Carregar o BEDTools e verificar arquivos
 
 ```bash 
 # Carregar módulo
@@ -90,12 +90,12 @@ module load BEDTools/2.31.0-GCC-12.3.0
 # Verificar se os arquivos existem
 ls -la remap2022_crm_macs2_TAIR10_v1_0.bed genome.std.fai
 ```
-2. Ordenar o arquivo BED
+#### 3.2 Ordenar o arquivo BED
 
 ```bash
 LC_ALL=C sort -k1,1 -k2,2n remap2022_crm_macs2_TAIR10_v1_0.bed > remap.sorted.bed
 ``` 
-3. Calcular tamanho do genoma e alvo
+#### 3.3 Calcular tamanho do genoma e alvo
 
 ```bash
 TOT_BP=$(awk '{s+=$2} END{print s}' genome.std.fai)
@@ -105,7 +105,7 @@ TARGET_BP=$(awk -v t=$TOT_BP -v p=$TARGET_PCT 'BEGIN{printf("%.0f", t*p/100)}')
 echo "Genoma: $TOT_BP bp"
 echo "Alvo 20%: $TARGET_BP bp"
 ``` 
-4. Extrair scores únicos em ordem decrescente
+#### 3.4 Extrair scores únicos em ordem decrescente
 
 ```bash
 cut -f5 remap.sorted.bed | LC_ALL=C sort -nr | uniq > scores.desc.txt
@@ -113,7 +113,7 @@ cut -f5 remap.sorted.bed | LC_ALL=C sort -nr | uniq > scores.desc.txt
 # Ver quantos scores temos
 wc -l scores.desc.txt
 ``` 
-5. Buscar o melhor score (parte principal)
+#### 3.5 Buscar o melhor score (parte principal)
 
 ```bash
 
@@ -148,7 +148,7 @@ while read -r S; do
   
 done < scores.desc.txt
 ```
-6. Mostrar resultado final
+#### 3.6 Mostrar resultado final
 
 ```bash 
 
@@ -161,7 +161,7 @@ echo "Percentual: $BEST_PCT% (alvo: ${TARGET_PCT}%)"
 echo "Diferença: $BEST_DIFF bp"
 ```
 
-7. Gerar arquivos finais
+#### 3.7 Gerar arquivos finais
 
 ```bash
 # Arquivo filtrado pelo score
@@ -180,7 +180,7 @@ echo "- remap.S${BEST_S}.bedGraph (cobertura)"
 ```
 
 
-8. Verificar resultados
+#### 3.8 Verificar resultados
 
 ```bash
 # Contar regiões nos arquivos finais
