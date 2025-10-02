@@ -190,3 +190,26 @@ echo "Regiões mescladas: $(wc -l < remap.S${BEST_S}.merged.bed)"
 # Ver primeiras linhas do resultado
 head remap.S${BEST_S}.merged.bed
 ``` 
+
+___
+Padronizei os nomes do dataset Y pois estavam como NC. Talvez seja interessante mudar isso para fazer direto no script que os gera
+
+```bash
+dasilvaf@dev-amd24-h200:/mnt/gs21/scratch/dasilvaf/evo2/nick$ X_PT_DIR="/mnt/gs21/scratch/dasilvaf/evo2/nick/create_embeddings/embeddings_149952_mm_full"
+
+# cria um mapa shell "NC_... → N|M|C"
+declare -A MAP
+while IFS=$'\t' read -r acc tag; do MAP["$acc"]="$tag"; done < chr_map.tsv
+
+shopt -s nullglob
+for f in "$X_PT_DIR"/NC_*_[0-9]*_[0-9]*.pt; do
+  base="${f##*/}"                      # NC_003071.7_15894912_16044864.pt
+  acc="${base%%_*_*_*}"                # NC_003071.7
+  rest="${base#${acc}_}"               # 15894912_16044864.pt
+  tag="${MAP[$acc]:-}"
+  [[ -z "$tag" ]] && { echo "pula: $f (sem tag para $acc)"; continue; }
+  new="$X_PT_DIR/${tag}_${rest}"       # 2_15894912_16044864.pt
+  mv -v -- "$f" "$new"
+done
+```
+
